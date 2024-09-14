@@ -89,4 +89,13 @@
         app:layout_constraintVertical_bias="0.959"
         tools:text="Registered! SDK Version 4.2.0" />
 
+    <TextureView
+        android:id="@+id/video_feed"
+        android:layout_width="301dp"
+        android:layout_height="312dp"
+        android:layout_marginStart="49dp"
+        android:layout_marginBottom="37dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>

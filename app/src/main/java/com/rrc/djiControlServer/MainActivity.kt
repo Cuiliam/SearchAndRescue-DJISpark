@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
 import androidx.appcompat.app.AppCompatActivity
 
 import io.ktor.features.*
@@ -17,6 +18,7 @@ import android.os.*
 import android.text.format.Formatter
 import android.util.Base64
 import android.util.Log
+import android.view.TextureView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
@@ -49,6 +51,10 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.pow
+import dji.sdk.camera.VideoFeeder
+import dji.sdk.codec.DJICodecManager
+
+import  dji.common.camera.SettingsDefinitions.CameraMode
 
 data class CommandCompleted(val completed: Boolean, val errorDescription: String?)
 
@@ -129,10 +135,15 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
     private var followingVelocityCommands = false
     private var velocityControlRunnable: Runnable? = null
 
+    private var codecManager: DJICodecManager? = null
+    private lateinit var videoFeedView: TextureView
+    private var recievedVideoDataListener: VideoFeeder.VideoDataListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        videoFeedView = findViewById(R.id.video_feed)
 
         ipText = findViewById(R.id.ipText)
         regText = findViewById(R.id.regText)
@@ -152,6 +163,33 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
         regText.text = getString(R.string.registering)
 
         sdkManager.registerApp(this, this)
+
+        videoFeedView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(p0: SurfaceTexture, p1: Int, p2: Int) {
+                codecManager = DJICodecManager(this@MainActivity, p0, p1, p2)
+            }
+
+            override fun onSurfaceTextureSizeChanged(p0: SurfaceTexture, p1: Int, p2: Int) {
+            }
+
+            override fun onSurfaceTextureDestroyed(p0: SurfaceTexture): Boolean {
+                codecManager?.cleanSurface()
+                codecManager = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(p0: SurfaceTexture) {
+            }
+        }
+
+    }
+
+    private fun setupVideoFeed() {
+        val videoFeeder = VideoFeeder.getInstance()
+        recievedVideoDataListener = VideoFeeder.VideoDataListener { videoBuffer, size ->
+            codecManager?.sendDataToDecoder(videoBuffer, size)
+        }
+        videoFeeder.primaryVideoFeed.addVideoDataListener(recievedVideoDataListener!!)
     }
 
     // Embedded Server Functions
@@ -187,6 +225,10 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
     private fun Route.meta() {
         get("/") {
             call.respondText ( text="Connected", contentType = ContentType.Text.Plain )
+        }
+
+        get("/startVideoFeed") {
+            setupVideoFeed()
         }
 
         get("/reboot") {
@@ -532,7 +574,8 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
             if(drone!!.camera!!.mediaManager == null)
                 return@get call.respond(CommandCompleted(false, "Media Manager Not Available"))
             if(!drone!!.camera!!.isFlatCameraModeSupported)
-                return@get call.respond(CommandCompleted(false, "Only Flat-Camera Mode is supported"))
+                return@get call.respond(CommandCompleted(false, drone!!.camera!!.isFlatCameraModeSupported.toString()))
+                // return@get call.respond(CommandCompleted(false, "Only Flat-Camera Mode is supported"))
 
             // Get out of playback mode if in it
             suspendCoroutine<DJIError?> { cont ->
@@ -560,6 +603,68 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
                 return@get call.respond(CommandCompleted(false, "Error in taking single shot" +  singleShotError.description))
 
             return@get call.respond(CommandCompleted(true, null))
+
+        }
+
+
+        get("/shootPhoto") {
+
+            // Availability Checks
+            if(drone == null)
+                return@get call.respond(CommandCompleted(false, "Drone not Available"))
+            if(drone!!.camera == null)
+                return@get call.respond(CommandCompleted(false, "Camera not Available"))
+            if(drone!!.camera!!.mediaManager == null)
+                return@get call.respond(CommandCompleted(false, "Media Manager Not Available"))
+
+
+            suspendCoroutine<DJIError?> { cont ->
+                drone!!.camera!!.setMode(CameraMode.SHOOT_PHOTO) { error ->
+                    showToast("Mode Issue")
+                    cont.resume(error)
+                }
+            }
+
+            suspendCoroutine<DJIError?> { cont ->
+                drone!!.camera!!.setShootPhotoMode(SettingsDefinitions.ShootPhotoMode.SINGLE) {
+                    error ->
+                    showToast("set shoot photo mode fail")
+                    cont.resume(error)
+                }
+            }
+            
+            val singleShotError = suspendCoroutine<DJIError?> { cont ->
+                drone!!.camera!!.startShootPhoto { error ->
+                    showToast("Shooting Issue")
+                    cont.resume(error)
+                }
+            }
+
+            if(singleShotError != null)
+                showToast("failed to take single shot")
+            if (singleShotError != null) {
+                return@get call.respond(CommandCompleted(false, "Error in taking single shot" +  singleShotError.description))
+            }
+
+            showToast("Successfully took shot")
+            return@get call.respond(CommandCompleted(true, null))
+
+        }
+
+        get ("/shootVideo") {
+            showToast("banana")
+            val codecManager: DJICodecManager? = null
+            val videoDataListener = object : VideoFeeder.VideoDataListener {
+                override fun onReceive(bytes: ByteArray, size: Int) {
+                    codecManager?.sendDataToDecoder(bytes, size)
+                }
+            }
+
+            try {
+                VideoFeeder.getInstance().primaryVideoFeed.addVideoDataListener(videoDataListener)
+            } catch (ignored: Exception) {
+                // Exception is ignored
+            }
 
         }
 
