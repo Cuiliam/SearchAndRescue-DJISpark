@@ -192,6 +192,28 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
         videoFeeder.primaryVideoFeed.addVideoDataListener(recievedVideoDataListener!!)
     }
 
+    private fun getFrameAsJPEG(): ByteArray? {
+        // Capture the current frame from the video feed
+        val frameBitmap = videoFeedView.getBitmap()
+
+        // If the bitmap is null, return null
+        if (frameBitmap == null) {
+            return null
+        }
+
+        // Define the desired width and height for the video feed (adjust to your needs)
+        val desiredWidth = 640
+        val desiredHeight = 480
+
+        // Resize the bitmap to the desired size while adjusting the aspect ratio
+        val resizedBitmap = Bitmap.createScaledBitmap(frameBitmap, desiredWidth, desiredHeight, true)
+
+        // Convert the resized Bitmap to JPEG
+        val outputStream = ByteArrayOutputStream()
+        resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 100, outputStream)
+        return outputStream.toByteArray()
+    }
+
     // Embedded Server Functions
     private fun displayIP() {
         val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -229,6 +251,27 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
 
         get("/startVideoFeed") {
             setupVideoFeed()
+        }
+
+        get("/videoStream") {
+            call.respondOutputStream(contentType = ContentType.parse("multipart/x-mixed-replace; boundary=frame")) {
+                while (true) {
+                    val frameData = getFrameAsJPEG()
+
+                    // Skip iteration if frameData is null
+                    if (frameData == null) {
+                        continue
+                    }
+
+                    write("--frame\r\n".toByteArray())
+                    write("Content-Type: image/jpeg\r\n\r\n".toByteArray())
+                    write(frameData)
+                    write("\r\n\r\n".toByteArray())
+                    flush()
+
+                    Thread.sleep(100) // Delay between frames
+                }
+            }
         }
 
         get("/reboot") {
