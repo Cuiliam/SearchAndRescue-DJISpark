@@ -53,8 +53,14 @@ import kotlin.math.min
 import kotlin.math.pow
 import dji.sdk.camera.VideoFeeder
 import dji.sdk.codec.DJICodecManager
-
-import  dji.common.camera.SettingsDefinitions.CameraMode
+import dji.common.camera.SettingsDefinitions.CameraMode
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
+import android.os.Bundle
+import android.app.Activity
+import android.os.ParcelFileDescriptor
+import java.io.FileOutputStream
+import java.io.OutputStream
 
 data class CommandCompleted(val completed: Boolean, val errorDescription: String?)
 
@@ -139,6 +145,10 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
     private lateinit var videoFeedView: TextureView
     private var recievedVideoDataListener: VideoFeeder.VideoDataListener? = null
 
+    private lateinit var usbManager: UsbManager
+    private lateinit var accessory: UsbAccessory
+    private var outputStream: OutputStream? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -182,6 +192,19 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
             }
         }
 
+        Thread.sleep(5000)
+
+        usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val accessory = intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY) as UsbAccessory?
+
+        val accessories = usbManager.accessoryList
+        if (true) {
+            // accessory = accessories[0]
+            openAccessory(accessory!!)
+            showToast("Found USB")
+        } else {
+            showToast("Did not connect to USB")
+        }
     }
 
     private fun setupVideoFeed() {
@@ -212,6 +235,21 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
         val outputStream = ByteArrayOutputStream()
         resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 100, outputStream)
         return outputStream.toByteArray()
+    }
+
+    private fun openAccessory(accessory: UsbAccessory) {
+        val fileDescriptor = usbManager.openAccessory(accessory)
+        outputStream = FileOutputStream(fileDescriptor.fileDescriptor)
+
+        // Start sending MJPEG frames through the USB connection
+        Thread {
+            while (true) {
+                val frameData = getFrameAsJPEG()  // Get MJPEG frames as byte array
+                outputStream?.write(frameData)
+                outputStream?.flush()
+                Thread.sleep(100)  // Delay between frames
+            }
+        }.start()
     }
 
     // Embedded Server Functions
@@ -269,7 +307,7 @@ class MainActivity : AppCompatActivity(), DJISDKManager.SDKManagerCallback {
                     write("\r\n\r\n".toByteArray())
                     flush()
 
-                    Thread.sleep(100) // Delay between frames
+                    Thread.sleep(50) // Delay between frames
                 }
             }
         }
